@@ -94,6 +94,13 @@ export class ImageStore {
   }
 
   /**
+   * Send every image again on next layout (e.g. if the terminal lost them).
+   */
+  resend() {
+    for (const entry of this.entries.values()) entry.sent = null;
+  }
+
+  /**
    * Escapes that delete every image this store sent.
    * @returns {string}
    */

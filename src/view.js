@@ -243,7 +243,7 @@ function handleKey(key) {
     case 'b': case 'pageup': case 'ctrl-b': scrollBy(-page); break;
     case 'g': case 'home': scrollTo(0); break;
     case 'G': case 'end': scrollTo(maxOffset()); break;
-    case 'r': source = ''; load(); break;
+    case 'r': source = ''; images.resend(); load(); break;
     case 'q': case 'ctrl-c': quit(); break;
   }
 }

@@ -10,6 +10,10 @@ pane=$TMUX_PANE
 root=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
 opt() { tmux show-options -wqv -t "$pane" "$1"; }
 tmux set-option -w -t "$pane" @notula_preview "$pane"
+# Image data must reach kitty even while this pane isn't visible (another window
+# or session): with passthrough "on", tmux drops it from hidden panes and the
+# placeholders show nothing. Sending an image draws nothing by itself.
+tmux set-option -p -t "$pane" allow-passthrough all
 
 if command -v bun >/dev/null || [[ -x $HOME/.bun/bin/bun ]]; then
   viewer=bun   # notula-view execs bun, so that's the process name to stop
