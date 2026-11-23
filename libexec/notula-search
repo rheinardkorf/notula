@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Search popup: fzf over filenames and content lines in the window's @notula_dir.
+#   Enter on a match    -> open that file at that line
+#   Enter on no match   -> open <slug-of-query>.md (existing or new)
+#   Enter on empty query -> close
+#   Alt-N (Option-N)    -> open <slug-of-query>.md, even if notes match
+# Usage: notula-search [window-id]   (default: the client's current window;
+# tmux doesn't expand formats in a popup's command, so the popup passes none)
+win=${1:-$(tmux display-message -p '#{window_id}')}
+opt() { tmux show-options -wqv -t "$win" "$1"; }
+dir=$(opt @notula_dir)
+[[ -n $dir ]] || exit 0
+cd "$dir" || exit 1
+
+out=$(
+  { rg --files --sort path -g '*.md' | awk '{ print $0 ":1:" $0 }'
+    rg --line-number --no-heading --sort path -g '*.md' '\S'
+  } | fzf --print-query --delimiter : --nth 3.. \
+          --prompt 'note> ' --layout reverse \
+          --header 'enter: open · alt-n: new note from query' \
+          --expect alt-n \
+          --bind 'enter:transform:[[ -z {q} ]] && echo abort || echo accept'
+)
+(( $? == 130 )) && exit 0   # Esc / empty-query Enter
+query=$(sed -n 1p <<<"$out")
+key=$(sed -n 2p <<<"$out")
+match=$(sed -n 3p <<<"$out")
+[[ $key == alt-n ]] && match=""
+[[ -n $query || -n $match ]] || exit 0
+
+if [[ -n $match ]]; then
+  file=${match%%:*}; rest=${match#*:}; line=${rest%%:*}
+else
+  slug=$(tr '[:upper:]' '[:lower:]' <<<"$query" | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+  [[ -n $slug ]] || exit 0
+  file=$slug.md; line=1
+fi
+
+tmux set-option -w -t "$win" @notula_file "$dir/$file" \; \
+     set-option -w -t "$win" @notula_line "$line" \; \
+     respawn-pane -k -t "$(opt @notula_editor)"

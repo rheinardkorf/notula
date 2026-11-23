@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Preview pane: glow -t on @notula_file. glow reloads on save by itself; this loop
+# restarts it when the note changes, waits for files that don't exist yet, sends
+# `r` once started (glow's first render doesn't wrap), and keeps the view at the
+# end when the file grows while you're at the end.
+pane=$TMUX_PANE
+opt() { tmux show-options -wqv -t "$pane" "$1"; }
+tmux set-option -w -t "$pane" @notula_preview "$pane"
+
+mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null; }
+
+watch() { # runs alongside glow; kills it when the note changes
+  local file=$1 last atend=0 m
+  sleep 0.5; tmux send-keys -t "$pane" r
+  last=$(mtime "$file")
+  while sleep 0.3; do
+    [[ $(opt @notula_file) == "$file" ]] || { pkill -P $$ -x glow; return; }
+    m=$(mtime "$file")
+    if [[ $m != "$last" ]]; then
+      last=$m
+      (( atend )) && { sleep 0.4; tmux send-keys -t "$pane" G; }
+    elif tmux capture-pane -p -t "$pane" | tail -1 | grep -q '100%'; then
+      atend=1
+    else
+      atend=0
+    fi
+  done
+}
+
+while :; do
+  file=$(opt @notula_file)
+  if [[ ! -f $file ]]; then
+    clear; printf '\n  %s\n\n  (no file yet — the preview starts when it is saved)\n' "$(basename "$file")"
+    while [[ ! -f $file && $(opt @notula_file) == "$file" ]]; do sleep 0.5; done
+    continue
+  fi
+  watch "$file" & wpid=$!
+  glow -t "$file"
+  kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+done

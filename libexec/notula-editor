@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Editor pane: open @notula_file at @notula_line (empty = end of file) in $EDITOR.
+# If the editor quits, restart on the inbox.
+pane=$TMUX_PANE
+export NOTULA_DIR=$(tmux show-options -wqv -t "$pane" @notula_dir)
+opt() { tmux show-options -wqv -t "$pane" "$1"; }
+tmux set-option -w -t "$pane" @notula_editor "$pane"
+
+while :; do
+  file=$(opt @notula_file)
+  line=$(opt @notula_line)
+  if [[ -z $line && -f $file ]]; then
+    line=$(wc -l < "$file" | tr -d ' ')
+    (( line < 1 )) && line=1
+  fi
+  # $EDITOR is split on purpose, so values like "code -w" work.
+  ${EDITOR:-vi} ${line:++$line} "$file"
+
+  tmux set-option -w -t "$pane" @notula_file "$(opt @notula_dir)/inbox.md"
+  tmux set-option -w -t "$pane" @notula_line ""
+done

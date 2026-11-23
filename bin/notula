@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# notula [path] — open a notes window: $EDITOR on the left, glow preview on the right.
+set -euo pipefail
+
+root=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
+libexec=$root/libexec
+
+path=${1:-.}
+if [[ -d $path ]]; then
+  dir=$(cd "$path" && pwd)
+  file=$dir/inbox.md
+  line=""   # empty = end of file
+elif [[ -f $path || -d $(dirname "$path") ]]; then
+  dir=$(cd "$(dirname "$path")" && pwd)
+  file=$dir/$(basename "$path")
+  line=1
+else
+  echo "notula: no such file or folder: $path" >&2
+  exit 1
+fi
+name=$(basename "$dir")
+
+# Everything after the first command runs in the same tmux command list, so the
+# options and hooks are set before the panes' scripts can read them.
+setup=(
+  \; set-option -w @notula_dir "$dir"
+  \; set-option -w @notula_file "$file"
+  \; set-option -w @notula_line "$line"
+  \; set-hook -w window-layout-changed "send-keys -t '#{@notula_preview}' r"
+  \; set-hook -w window-resized "send-keys -t '#{@notula_preview}' r"
+  \; split-window -h -d -c "$dir" "$libexec/notula-preview"
+)
+
+if [[ -n ${TMUX:-} ]]; then
+  tmux new-window -n "$name" -c "$dir" "$libexec/notula-editor" "${setup[@]}"
+else
+  session=()
+  tmux has-session -t "=$name" 2>/dev/null || session=(-s "$name")
+  tmux new-session -d "${session[@]}" -n "$name" -c "$dir" "$libexec/notula-editor" "${setup[@]}"
+  exec tmux attach
+fi
