@@ -1,0 +1,309 @@
+// @ts-check
+
+/**
+ * A small Markdown parser for notes: the block structure people actually write,
+ * not full CommonMark.
+ *
+ * Blocks: front matter, headings, paragraphs (with hard breaks), fenced code,
+ * block quotes, bullet/ordered/task lists (nested), horizontal rules, images on
+ * a line of their own, and tables (kept as raw lines).
+ *
+ * Inline formatting is parsed separately, at render time (see inline.js).
+ */
+
+/**
+ * @typedef {{ type: 'heading', level: number, text: string }
+ *   | { type: 'paragraph', text: string }
+ *   | { type: 'code', lang: string, lines: string[] }
+ *   | { type: 'frontmatter', lines: string[] }
+ *   | { type: 'quote', blocks: Block[] }
+ *   | { type: 'list', ordered: boolean, start: number, items: ListItem[] }
+ *   | { type: 'rule' }
+ *   | { type: 'image', alt: string, src: string }
+ *   | { type: 'table', lines: string[] }} Block
+ *
+ * @typedef {{ task: boolean | null, blocks: Block[] }} ListItem
+ */
+
+const FENCE = /^( {0,3})(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const QUOTE = /^ {0,3}> ?/;
+const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])( {1,4}|[ \t]*$)/;
+const IMAGE_LINE = /^ {0,3}!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+["'(][^)]*["')])?\s*\)\s*$/;
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+
+/**
+ * Parse a Markdown document into blocks.
+ * @param {string} source
+ * @returns {Block[]}
+ */
+export function parse(source) {
+  const lines = sanitize(source).replace(/\r\n?/g, '\n').split('\n');
+  /** @type {Block[]} */
+  const blocks = [];
+  let start = 0;
+
+  // YAML front matter: only at the very top
+  if (lines[0] === '---') {
+    const end = lines.indexOf('---', 1);
+    if (end > 0) {
+      blocks.push({ type: 'frontmatter', lines: lines.slice(1, end) });
+      start = end + 1;
+    }
+  }
+
+  return blocks.concat(parseBlocks(lines.slice(start)));
+}
+
+/**
+ * Replace control characters (including ESC) so a note can't send escape
+ * sequences to the terminal. Tabs and newlines are kept.
+ * @param {string} text
+ * @returns {string}
+ */
+function sanitize(text) {
+  return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, ch =>
+    String.fromCodePoint(0x2400 + (ch.charCodeAt(0) === 0x7f ? 0x21 : ch.charCodeAt(0) & 0x1f))
+  );
+}
+
+/**
+ * @param {string[]} lines
+ * @returns {Block[]}
+ */
+function parseBlocks(lines) {
+  /** @type {Block[]} */
+  const blocks = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    if (isBlank(line)) {
+      i++;
+      continue;
+    }
+
+    // Fenced code
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const [, indent, marker, lang] = fence;
+      const close = new RegExp(`^ {0,3}${marker[0] === '`' ? '`' : '~'}{${marker.length},}\\s*$`);
+      const code = [];
+      i++;
+      while (i < lines.length && !close.test(lines[i])) {
+        code.push(stripIndent(lines[i], indent.length));
+        i++;
+      }
+      i++; // closing fence (or end of document)
+      blocks.push({ type: 'code', lang, lines: code });
+      continue;
+    }
+
+    // Heading
+    const heading = HEADING.exec(line);
+    if (heading) {
+      blocks.push({ type: 'heading', level: heading[1].length, text: heading[2] ?? '' });
+      i++;
+      continue;
+    }
+
+    // Horizontal rule (before lists: "* * *" is a rule, not an item)
+    if (RULE.test(line)) {
+      blocks.push({ type: 'rule' });
+      i++;
+      continue;
+    }
+
+    // Block quote: consecutive '>' lines, plus lazy continuation lines
+    if (QUOTE.test(line)) {
+      const inner = [];
+      while (i < lines.length && !isBlank(lines[i]) && (QUOTE.test(lines[i]) || !startsBlock(lines[i]))) {
+        inner.push(lines[i].replace(QUOTE, ''));
+        i++;
+      }
+      blocks.push({ type: 'quote', blocks: parseBlocks(inner) });
+      continue;
+    }
+
+    // List
+    if (LIST_ITEM.test(line)) {
+      const [list, next] = parseList(lines, i);
+      blocks.push(list);
+      i = next;
+      continue;
+    }
+
+    // Image on a line of its own
+    const image = IMAGE_LINE.exec(line);
+    if (image) {
+      blocks.push({ type: 'image', alt: image[1], src: image[2] ?? image[3] });
+      i++;
+      continue;
+    }
+
+    // Table: a row of pipes followed by a separator row
+    if (line.includes('|') && i + 1 < lines.length && TABLE_SEPARATOR.test(lines[i + 1]) && lines[i + 1].includes('-')) {
+      const rows = [];
+      while (i < lines.length && !isBlank(lines[i]) && lines[i].includes('|')) {
+        rows.push(lines[i].trim());
+        i++;
+      }
+      blocks.push({ type: 'table', lines: rows });
+      continue;
+    }
+
+    // Paragraph
+    const text = [];
+    while (i < lines.length && !isBlank(lines[i]) && (text.length === 0 || !startsBlock(lines[i]))) {
+      text.push(lines[i]);
+      i++;
+    }
+    blocks.push({ type: 'paragraph', text: joinParagraph(text) });
+  }
+
+  return blocks;
+}
+
+/**
+ * Parse a list starting at `start`.
+ * @param {string[]} lines
+ * @param {number} start
+ * @returns {[Block, number]} the list and the index after it
+ */
+function parseList(lines, start) {
+  const first = /** @type {RegExpExecArray} */ (LIST_ITEM.exec(lines[start]));
+  const ordered = /\d/.test(first[2]);
+  const delimiter = first[2].slice(-1);
+  const startNumber = ordered ? parseInt(first[2], 10) : 1;
+
+  /** @type {ListItem[]} */
+  const items = [];
+  let i = start;
+
+  while (i < lines.length) {
+    const match = LIST_ITEM.exec(lines[i]);
+    if (!match) break;
+    const isOrdered = /\d/.test(match[2]);
+    if (isOrdered !== ordered || match[2].slice(-1) !== delimiter) break;
+
+    // Content starts after the marker; more than 4 spaces means indented code, so use 1
+    const spaces = match[3].length;
+    const contentIndent = match[1].length + match[2].length + (spaces > 0 && spaces <= 4 ? spaces : 1);
+    const content = [lines[i].slice(match[0].length)];
+    i++;
+
+    // Following lines belong to the item while they're indented to its content,
+    // blank, or lazy continuations of its paragraph.
+    while (i < lines.length) {
+      const line = lines[i];
+      if (isBlank(line)) {
+        // A blank line ends the item unless the next non-blank line is indented
+        let next = i + 1;
+        while (next < lines.length && isBlank(lines[next])) next++;
+        if (next < lines.length && indentOf(lines[next]) >= contentIndent) {
+          content.push('');
+          i++;
+          continue;
+        }
+        break;
+      }
+      if (indentOf(line) >= contentIndent) {
+        content.push(stripIndent(line, contentIndent));
+        i++;
+        continue;
+      }
+      if (!startsBlock(line) && !isBlank(content[content.length - 1])) {
+        content.push(line.trim()); // lazy continuation
+        i++;
+        continue;
+      }
+      break;
+    }
+
+    // Task list marker
+    let task = null;
+    const taskMatch = /^\[([ xX])\][ \t]+/.exec(content[0]);
+    if (taskMatch) {
+      task = taskMatch[1] !== ' ';
+      content[0] = content[0].slice(taskMatch[0].length);
+    }
+
+    items.push({ task, blocks: parseBlocks(content) });
+
+    // Blank lines between items of the same list don't end it
+    let next = i;
+    while (next < lines.length && isBlank(lines[next])) next++;
+    if (next > i && next < lines.length && LIST_ITEM.test(lines[next]) && indentOf(lines[next]) < contentIndent) {
+      i = next;
+    }
+  }
+
+  return [{ type: 'list', ordered, start: startNumber, items }, i];
+}
+
+/**
+ * Whether a line starts a block that interrupts a paragraph.
+ * @param {string} line
+ * @returns {boolean}
+ */
+function startsBlock(line) {
+  return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line)
+    || LIST_ITEM.test(line) || IMAGE_LINE.test(line);
+}
+
+/**
+ * Join paragraph lines: soft breaks become spaces; two trailing spaces or a
+ * trailing backslash make a hard break.
+ * @param {string[]} lines
+ * @returns {string}
+ */
+function joinParagraph(lines) {
+  let text = '';
+  lines.forEach((line, index) => {
+    const last = index === lines.length - 1;
+    const trimmed = line.trim();
+    if (last) {
+      text += trimmed.replace(/\\$/, '');
+    } else if (/ {2,}$/.test(line) || /\\$/.test(trimmed)) {
+      text += trimmed.replace(/\\$/, '') + '\n';
+    } else {
+      text += trimmed + ' ';
+    }
+  });
+  return text;
+}
+
+/** @param {string} line */
+function isBlank(line) {
+  return line.trim() === '';
+}
+
+/** @param {string} line */
+function indentOf(line) {
+  let width = 0;
+  for (const ch of line) {
+    if (ch === ' ') width++;
+    else if (ch === '\t') width += 4 - (width % 4);
+    else break;
+  }
+  return width;
+}
+
+/**
+ * Remove up to `count` columns of leading indentation.
+ * @param {string} line
+ * @param {number} count
+ */
+function stripIndent(line, count) {
+  let width = 0;
+  let index = 0;
+  while (index < line.length && width < count) {
+    if (line[index] === ' ') width++;
+    else if (line[index] === '\t') width += 4 - (width % 4);
+    else break;
+    index++;
+  }
+  return line.slice(index);
+}

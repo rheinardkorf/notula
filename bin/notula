@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# notula [path] — open a notes window: $EDITOR on the left, glow preview on the right.
+# notula [path] — open a notes window: $EDITOR on the left, a preview on the right.
 set -euo pipefail
 
 root=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)

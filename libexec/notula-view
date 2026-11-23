@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# notula-view <file>: Markdown viewer with images (kitty placeholders), built on
+# Yowazi. Reloads on save, keeps the scroll position, follows appends at the end.
+root=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
+bun=$(command -v bun || echo "$HOME/.bun/bin/bun")
+[[ -x $bun ]] || { echo "notula-view: bun not found" >&2; exit 127; }
+exec "$bun" "$root/src/view.js" "$@"
