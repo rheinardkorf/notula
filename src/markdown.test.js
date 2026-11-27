@@ -1,7 +1,7 @@
 // @ts-check
 
 import { describe, it, expect } from 'bun:test';
-import { parse } from './markdown.js';
+import { parse, parseDocument } from './markdown.js';
 import { renderInline } from './inline.js';
 
 describe('parse - blocks', () => {
@@ -76,9 +76,9 @@ describe('parse - blocks', () => {
     ]);
   });
 
-  it('keeps tables as raw lines', () => {
-    expect(parse('| a | b |\n|---|:-:|\n| 1 | 2 |')).toEqual([
-      { type: 'table', lines: ['| a | b |', '|---|:-:|', '| 1 | 2 |'] },
+  it('reads tables with alignment and escaped pipes', () => {
+    expect(parse('| a | b | c |\n|---|:-:|--:|\n| 1 | x \\| y | 3 |\nrow two | 2')).toEqual([
+      { type: 'table', align: [null, 'center', 'right'], header: ['a', 'b', 'c'], rows: [['1', 'x | y', '3'], ['row two', '2']] },
     ]);
   });
 
@@ -88,13 +88,50 @@ describe('parse - blocks', () => {
   });
 });
 
+describe('parse - CommonMark blocks', () => {
+  it('reads setext headings', () => {
+    expect(parse('Title\nover two lines\n===\n\nSub\n---')).toEqual([
+      { type: 'heading', level: 1, text: 'Title over two lines' },
+      { type: 'heading', level: 2, text: 'Sub' },
+    ]);
+  });
+
+  it('reads indented code, but not inside a paragraph', () => {
+    expect(parse('    code\n\n    more\n\ntext\n    still text')).toEqual([
+      { type: 'code', lang: '', lines: ['code', '', 'more'] },
+      { type: 'paragraph', text: 'text still text' },
+    ]);
+  });
+
+  it('reads HTML blocks up to a blank line', () => {
+    expect(parse('<div>\nHi &amp; bye\n</div>\n\nafter')).toEqual([
+      { type: 'html', lines: ['<div>', 'Hi &amp; bye', '</div>'] },
+      { type: 'paragraph', text: 'after' },
+    ]);
+  });
+
+  it('collects link reference definitions and removes them from the text', () => {
+    const { blocks, refs } = parseDocument('text\n\n[Ref Label]: https://x.dev/a "Title"\n[b]: <https://x.dev/b>');
+    expect(blocks).toEqual([{ type: 'paragraph', text: 'text' }]);
+    expect(refs.get('ref label')).toBe('https://x.dev/a');
+    expect(refs.get('b')).toBe('https://x.dev/b');
+  });
+
+  it('keeps the first definition of a label', () => {
+    expect(parseDocument('[a]: one\n[A]: two').refs.get('a')).toBe('one');
+  });
+});
+
 describe('renderInline', () => {
   const tag = (/** @type {string} */ name) => (/** @type {string} */ t) => `<${name}>${t}</${name}>`;
+  /** @type {import('./inline.js').InlineStyles} */
   const styles = {
-    strong: tag('b'), emphasis: tag('i'), strike: tag('s'), code: tag('code'), link: tag('a'), image: tag('img'),
+    strong: tag('b'), emphasis: tag('i'), strike: tag('s'), code: tag('code'),
+    link: (text, url, autolink) => `[${text}${autolink ? '' : ` -> ${url}`}]`,
+    image: (alt, src) => `<img ${alt} ${src}>`,
   };
-  const render = (/** @type {string} */ s) => renderInline(s, styles);
-  const link = (/** @type {string} */ url, /** @type {string} */ text) => `\x1b]8;;${url}\x1b\\<a>${text}</a>\x1b]8;;\x1b\\`;
+  const refs = new Map([['ref', 'https://x.dev/ref'], ['collapsed', 'https://x.dev/c'], ['short cut', 'https://x.dev/s']]);
+  const render = (/** @type {string} */ s) => renderInline(s, { styles, refs });
 
   it('renders emphasis, strong and strikethrough, nested', () => {
     expect(render('**bold *and italic***')).toBe('<b>bold <i>and italic</i></b>');
@@ -107,20 +144,45 @@ describe('renderInline', () => {
   });
 
   it('renders code spans literally', () => {
-    expect(render('`**not bold**` and ``a ` b``')).toBe('<code>**not bold**</code> and <code>a ` b</code>');
+    expect(render('`**not bold**` and ``a ` b`` and `&amp;`')).toBe('<code>**not bold**</code> and <code>a ` b</code> and <code>&amp;</code>');
   });
 
-  it('renders links as OSC 8 hyperlinks', () => {
-    expect(render('see [the *docs*](https://x.dev/a_(b))')).toBe(`see ${link('https://x.dev/a_(b)', 'the <i>docs</i>')}`);
-    expect(render('<https://x.dev>')).toBe(link('https://x.dev', 'https://x.dev'));
-    expect(render('go to https://x.dev/p.')).toBe(`go to ${link('https://x.dev/p', 'https://x.dev/p')}.`);
+  it('renders inline links, autolinks and bare URLs', () => {
+    expect(render('see [the *docs*](https://x.dev/a_(b) "T")')).toBe('see [the <i>docs</i> -> https://x.dev/a_(b)]');
+    expect(render('<https://x.dev>')).toBe('[https://x.dev]');
+    expect(render('go to https://x.dev/p.')).toBe('go to [https://x.dev/p].');
   });
 
-  it('renders inline images as their alt text', () => {
-    expect(render('an ![icon](i.png) here')).toBe('an <img>🖼 icon</img> here');
+  it('renders email autolinks as mailto links', () => {
+    const seen = [];
+    renderInline('<me@example.com>', { styles: { ...styles, link: (t, u) => { seen.push([t, u]); return t; } } });
+    expect(seen).toEqual([['me@example.com', 'mailto:me@example.com']]);
+  });
+
+  it('renders full, collapsed and shortcut reference links', () => {
+    expect(render('[text][ref] [collapsed][] [Short  Cut] [missing]')).toBe(
+      '[text -> https://x.dev/ref] [collapsed -> https://x.dev/c] [Short  Cut -> https://x.dev/s] [missing]'
+    );
+  });
+
+  it('renders inline images with their alt text and source', () => {
+    expect(render('an ![**icon**](i.png) here')).toBe('an <img icon i.png> here');
+  });
+
+  it('decodes entities and numeric references', () => {
+    expect(render('&amp; &copy; &#35; &#x22; &nosuch; &#0;')).toBe('& © # " &nosuch; �');
+  });
+
+  it('never decodes an entity into a control character', () => {
+    expect(render('&#27;[31m')).toBe('␛[31m');
+  });
+
+  it('drops raw HTML tags but keeps their text', () => {
+    expect(render('<kbd>Ctrl</kbd>+<b class="x">C</b><!-- note -->')).toBe('Ctrl+C');
+    expect(render('one<br>two')).toBe('one\ntwo');
   });
 
   it('honours backslash escapes', () => {
-    expect(render('\\*not em\\*')).toBe('*not em*');
+    expect(render('\\*not em\\* \\[not a link\\]')).toBe('*not em* [not a link]');
   });
 });

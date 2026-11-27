@@ -2,7 +2,8 @@
 // @ts-check
 
 /**
- * notula-view <file>: a Markdown viewer for the preview pane.
+ * notula-view [--expand-links] [--style <file>] <file>: a Markdown viewer for
+ * the preview pane.
  *
  * Renders the note with images (kitty Unicode placeholders, so it works inside
  * tmux), reloads when the file changes while keeping the scroll position,
@@ -13,6 +14,8 @@
  *   Space, f, PgDn      page down         b, PgUp          page up
  *   g, Home / G, End    top / bottom      r                reload
  *   q, Ctrl-C           quit              mouse wheel      scroll
+ *
+ * Styling and options come from $XDG_CONFIG_HOME/notula/config.json (see style.js).
  */
 
 import { readFileSync, watch, statSync } from 'node:fs';
@@ -23,19 +26,25 @@ import {
   eraseToEndOfLine, stringWidth, sliceWidth,
 } from '@yowazi/singi';
 import { Style } from '@yowazi/rangi';
-import { parse } from './markdown.js';
-import { layout } from './layout.js';
+import { parseDocument } from './markdown.js';
+import { layout, createTheme } from './layout.js';
 import { ImageStore } from './images.js';
+import { loadConfig } from './style.js';
 
 /** @typedef {import('./layout.js').Line} Line */
 
-const MARGIN = 2;
 const FALLBACK_CELL = { width: 10, height: 20 };
 const status = new Style().foreground('secondary');
+const warning = new Style().foreground('warning');
 
-const file = process.argv[2] ? resolve(process.argv[2]) : '';
+const args = process.argv.slice(2);
+const config = loadConfig(args);
+const theme = createTheme(config.style, { expandLinks: config.expandLinks });
+const MARGIN = theme.margin;
+
+const file = args[0] ? resolve(args[0]) : '';
 if (!file) {
-  console.error('usage: notula-view <file.md>');
+  console.error('usage: notula-view [--expand-links] [--style <file>] <file.md>');
   process.exit(2);
 }
 if (!fileExists(file)) {
@@ -50,6 +59,8 @@ let size = getTerminalSize();
 let source = '';
 /** @type {import('./markdown.js').Block[]} */
 let blocks = [];
+/** @type {import('./markdown.js').References} */
+let refs = new Map();
 /** @type {Line[]} */
 let lines = [];
 let offset = 0;
@@ -105,7 +116,7 @@ function load() {
 
   const wasAtEnd = lines.length > 0 && offset >= maxOffset();
   source = text;
-  blocks = parse(source);
+  ({ blocks, refs } = parseDocument(source));
   images.refresh();
   relayout();
   if (wasAtEnd) offset = maxOffset();
@@ -121,6 +132,8 @@ function relayout(options = {}) {
   const width = Math.max(10, size.width - MARGIN * 2);
 
   lines = layout(blocks, {
+    theme,
+    refs,
     width,
     maxImageRows: Math.max(3, Math.min(24, viewHeight() - 2)),
     image: (src, maxColumns, maxRows) => images.get(src, maxColumns, maxRows),
@@ -218,9 +231,13 @@ function draw() {
     : offset >= maxOffset() ? 'Bot'
     : `${Math.round((offset / maxOffset()) * 100)}%`;
   const room = Math.max(0, size.width - MARGIN * 2 - stringWidth(position) - 1);
-  const left = sliceWidth(name, room);
+  const problem = config.warnings[0] ? `  ⚠ ${config.warnings[0]}` : '';
+  const left = sliceWidth(name + problem, room);
   const gap = ' '.repeat(Math.max(1, size.width - MARGIN * 2 - stringWidth(left) - stringWidth(position)));
-  frame += cursorPos(size.height, 1) + pad + status.render(left + gap + position) + eraseToEndOfLine();
+  const leftStyled = problem && left.length > name.length
+    ? status.render(name) + warning.render(left.slice(name.length))
+    : status.render(left);
+  frame += cursorPos(size.height, 1) + pad + leftStyled + status.render(gap + position) + eraseToEndOfLine();
 
   process.stdout.write(frame + '\x1b[?2026l');
 }

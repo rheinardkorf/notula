@@ -1,12 +1,13 @@
 // @ts-check
 
 /**
- * A small Markdown parser for notes: the block structure people actually write,
- * not full CommonMark.
+ * A Markdown parser for notes: CommonMark's block structure, plus the GitHub
+ * extensions notes use (tables, task lists) and YAML front matter.
  *
- * Blocks: front matter, headings, paragraphs (with hard breaks), fenced code,
- * block quotes, bullet/ordered/task lists (nested), horizontal rules, images on
- * a line of their own, and tables (kept as raw lines).
+ * Blocks: front matter, ATX and setext headings, paragraphs (with hard breaks),
+ * fenced and indented code, HTML blocks, block quotes, bullet/ordered/task
+ * lists (nested), thematic breaks, images on a line of their own, tables, and
+ * link reference definitions (collected for the inline renderer).
  *
  * Inline formatting is parsed separately, at render time (see inline.js).
  */
@@ -15,31 +16,39 @@
  * @typedef {{ type: 'heading', level: number, text: string }
  *   | { type: 'paragraph', text: string }
  *   | { type: 'code', lang: string, lines: string[] }
+ *   | { type: 'html', lines: string[] }
  *   | { type: 'frontmatter', lines: string[] }
  *   | { type: 'quote', blocks: Block[] }
  *   | { type: 'list', ordered: boolean, start: number, items: ListItem[] }
  *   | { type: 'rule' }
  *   | { type: 'image', alt: string, src: string }
- *   | { type: 'table', lines: string[] }} Block
+ *   | { type: 'table', align: Align[], header: string[], rows: string[][] }} Block
  *
  * @typedef {{ task: boolean | null, blocks: Block[] }} ListItem
+ * @typedef {'left' | 'center' | 'right' | null} Align
+ * @typedef {Map<string, string>} References - Normalised label → URL
  */
 
 const FENCE = /^( {0,3})(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}> ?/;
 const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])( {1,4}|[ \t]*$)/;
 const IMAGE_LINE = /^ {0,3}!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+["'(][^)]*["')])?\s*\)\s*$/;
-const TABLE_SEPARATOR = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const REFERENCE = /^ {0,3}\[((?:[^\]\\]|\\.)+)\]:[ \t]*(?:<([^>]*)>|(\S+))(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/;
+const HTML_BLOCK = /^ {0,3}(?:<!--|<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^>]*)?\/?>\s*$|<\/?(?:address|article|aside|blockquote|body|center|details|dialog|div|dl|figure|footer|form|h[1-6]|header|hr|html|iframe|li|main|nav|ol|p|pre|section|summary|table|tbody|td|th|thead|tr|ul|script|style)(?:[\s/>]|$))/i;
 
 /**
- * Parse a Markdown document into blocks.
+ * Parse a Markdown document into blocks and its link reference definitions.
  * @param {string} source
- * @returns {Block[]}
+ * @returns {{ blocks: Block[], refs: References }}
  */
-export function parse(source) {
+export function parseDocument(source) {
   const lines = sanitize(source).replace(/\r\n?/g, '\n').split('\n');
+  /** @type {References} */
+  const refs = new Map();
   /** @type {Block[]} */
   const blocks = [];
   let start = 0;
@@ -53,7 +62,25 @@ export function parse(source) {
     }
   }
 
-  return blocks.concat(parseBlocks(lines.slice(start)));
+  return { blocks: blocks.concat(parseBlocks(lines.slice(start), refs)), refs };
+}
+
+/**
+ * Parse a Markdown document into blocks.
+ * @param {string} source
+ * @returns {Block[]}
+ */
+export function parse(source) {
+  return parseDocument(source).blocks;
+}
+
+/**
+ * Normalise a reference label: case-insensitive, whitespace collapsed.
+ * @param {string} label
+ * @returns {string}
+ */
+export function normalizeLabel(label) {
+  return label.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 /**
@@ -70,9 +97,10 @@ function sanitize(text) {
 
 /**
  * @param {string[]} lines
+ * @param {References} refs
  * @returns {Block[]}
  */
-function parseBlocks(lines) {
+function parseBlocks(lines, refs) {
   /** @type {Block[]} */
   const blocks = [];
   let i = 0;
@@ -82,6 +110,18 @@ function parseBlocks(lines) {
 
     if (isBlank(line)) {
       i++;
+      continue;
+    }
+
+    // Indented code (can't interrupt a paragraph, so it's checked at block start)
+    if (indentOf(line) >= 4) {
+      const code = [];
+      while (i < lines.length && (isBlank(lines[i]) || indentOf(lines[i]) >= 4)) {
+        code.push(stripIndent(lines[i], 4));
+        i++;
+      }
+      while (code.length > 0 && isBlank(code[code.length - 1])) code.pop();
+      blocks.push({ type: 'code', lang: '', lines: code });
       continue;
     }
 
@@ -101,7 +141,7 @@ function parseBlocks(lines) {
       continue;
     }
 
-    // Heading
+    // ATX heading
     const heading = HEADING.exec(line);
     if (heading) {
       blocks.push({ type: 'heading', level: heading[1].length, text: heading[2] ?? '' });
@@ -109,10 +149,21 @@ function parseBlocks(lines) {
       continue;
     }
 
-    // Horizontal rule (before lists: "* * *" is a rule, not an item)
+    // Thematic break (before lists: "* * *" is a break, not an item)
     if (RULE.test(line)) {
       blocks.push({ type: 'rule' });
       i++;
+      continue;
+    }
+
+    // HTML block: runs to the next blank line
+    if (HTML_BLOCK.test(line)) {
+      const html = [];
+      while (i < lines.length && !isBlank(lines[i])) {
+        html.push(lines[i]);
+        i++;
+      }
+      blocks.push({ type: 'html', lines: html });
       continue;
     }
 
@@ -123,13 +174,13 @@ function parseBlocks(lines) {
         inner.push(lines[i].replace(QUOTE, ''));
         i++;
       }
-      blocks.push({ type: 'quote', blocks: parseBlocks(inner) });
+      blocks.push({ type: 'quote', blocks: parseBlocks(inner, refs) });
       continue;
     }
 
     // List
     if (LIST_ITEM.test(line)) {
-      const [list, next] = parseList(lines, i);
+      const [list, next] = parseList(lines, i, refs);
       blocks.push(list);
       i = next;
       continue;
@@ -143,24 +194,54 @@ function parseBlocks(lines) {
       continue;
     }
 
-    // Table: a row of pipes followed by a separator row
+    // Table: a row with pipes followed by a delimiter row
     if (line.includes('|') && i + 1 < lines.length && TABLE_SEPARATOR.test(lines[i + 1]) && lines[i + 1].includes('-')) {
+      const header = splitRow(line);
+      const align = splitRow(lines[i + 1]).map(cell => {
+        const left = cell.startsWith(':');
+        const right = cell.endsWith(':');
+        return left && right ? 'center' : right ? 'right' : left ? 'left' : null;
+      });
       const rows = [];
-      while (i < lines.length && !isBlank(lines[i]) && lines[i].includes('|')) {
-        rows.push(lines[i].trim());
+      i += 2;
+      while (i < lines.length && !isBlank(lines[i]) && !startsBlock(lines[i])) {
+        rows.push(splitRow(lines[i]));
         i++;
       }
-      blocks.push({ type: 'table', lines: rows });
+      blocks.push({ type: 'table', align: /** @type {Align[]} */ (align), header, rows });
       continue;
     }
 
-    // Paragraph
+    // Link reference definitions (only where a paragraph could start)
+    const reference = REFERENCE.exec(line);
+    if (reference) {
+      const label = normalizeLabel(reference[1]);
+      if (!refs.has(label)) refs.set(label, reference[2] ?? reference[3]);
+      i++;
+      continue;
+    }
+
+    // Paragraph, which may turn out to be a setext heading
     const text = [];
-    while (i < lines.length && !isBlank(lines[i]) && (text.length === 0 || !startsBlock(lines[i]))) {
+    let setext = 0;
+    while (i < lines.length && !isBlank(lines[i])) {
+      if (text.length > 0) {
+        const underline = SETEXT.exec(lines[i]);
+        if (underline) {
+          setext = underline[1][0] === '=' ? 1 : 2;
+          i++;
+          break;
+        }
+        if (startsBlock(lines[i])) break;
+      }
       text.push(lines[i]);
       i++;
     }
-    blocks.push({ type: 'paragraph', text: joinParagraph(text) });
+    if (setext) {
+      blocks.push({ type: 'heading', level: setext, text: text.map(l => l.trim()).join(' ') });
+    } else {
+      blocks.push({ type: 'paragraph', text: joinParagraph(text) });
+    }
   }
 
   return blocks;
@@ -170,9 +251,10 @@ function parseBlocks(lines) {
  * Parse a list starting at `start`.
  * @param {string[]} lines
  * @param {number} start
+ * @param {References} refs
  * @returns {[Block, number]} the list and the index after it
  */
-function parseList(lines, start) {
+function parseList(lines, start, refs) {
   const first = /** @type {RegExpExecArray} */ (LIST_ITEM.exec(lines[start]));
   const ordered = /\d/.test(first[2]);
   const delimiter = first[2].slice(-1);
@@ -184,7 +266,7 @@ function parseList(lines, start) {
 
   while (i < lines.length) {
     const match = LIST_ITEM.exec(lines[i]);
-    if (!match) break;
+    if (!match || RULE.test(lines[i])) break;
     const isOrdered = /\d/.test(match[2]);
     if (isOrdered !== ordered || match[2].slice(-1) !== delimiter) break;
 
@@ -230,7 +312,7 @@ function parseList(lines, start) {
       content[0] = content[0].slice(taskMatch[0].length);
     }
 
-    items.push({ task, blocks: parseBlocks(content) });
+    items.push({ task, blocks: parseBlocks(content, refs) });
 
     // Blank lines between items of the same list don't end it
     let next = i;
@@ -244,13 +326,25 @@ function parseList(lines, start) {
 }
 
 /**
+ * Split a table row into cells: outer pipes are optional, `\|` is a literal pipe.
+ * @param {string} line
+ * @returns {string[]}
+ */
+function splitRow(line) {
+  let row = line.trim();
+  if (row.startsWith('|')) row = row.slice(1);
+  if (row.endsWith('|') && !row.endsWith('\\|')) row = row.slice(0, -1);
+  return row.split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
+}
+
+/**
  * Whether a line starts a block that interrupts a paragraph.
  * @param {string} line
  * @returns {boolean}
  */
 function startsBlock(line) {
   return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line)
-    || LIST_ITEM.test(line) || IMAGE_LINE.test(line);
+    || LIST_ITEM.test(line) || IMAGE_LINE.test(line) || HTML_BLOCK.test(line);
 }
 
 /**
