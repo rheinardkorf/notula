@@ -25,8 +25,8 @@ files in a folder; the editor is whatever is in `$EDITOR`.
 ## Install
 
 ```sh
-git clone https://github.com/rheinardkorf/notula.git ~/Development/notula
-cd ~/Development/notula
+git clone https://github.com/rheinardkorf/notula.git notula
+cd notula
 bun install                          # the preview's Yowazi dependencies
 ln -s "$PWD/bin/notula" ~/.local/bin/notula   # or anywhere on your PATH
 ```
@@ -35,7 +35,7 @@ In `~/.tmux.conf`:
 
 ```tmux
 set -g allow-passthrough on             # images from panes reach kitty
-run-shell ~/Development/notula/notula.tmux
+run-shell /path/to/notula/notula.tmux   # where you cloned it
 ```
 
 ## Use
