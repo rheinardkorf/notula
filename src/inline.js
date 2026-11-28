@@ -19,7 +19,8 @@ import { decodeEntity } from './entities.js';
  * @property {(text: string) => string} emphasis
  * @property {(text: string) => string} strike
  * @property {(code: string) => string} code
- * @property {(text: string, url: string, autolink: boolean) => string} link - text is already rendered
+ * @property {(text: string, url: string, autolink: boolean, title?: string) => string} link - text is
+ *   already rendered; title is plain text, if the link has one
  * @property {(alt: string, src: string) => string} image
  */
 
@@ -92,7 +93,7 @@ export function renderInline(source, ctx) {
       if (parsed) {
         out += isImage
           ? styles.image(plainText(parsed.text), parsed.url)
-          : styles.link(renderInline(parsed.text, ctx), parsed.url, false);
+          : styles.link(renderInline(parsed.text, ctx), parsed.url, false, parsed.title);
         i = parsed.end;
         continue;
       }
@@ -191,7 +192,7 @@ function findBacktickClose(source, from, length) {
  * @param {string} source
  * @param {number} start - index of '['
  * @param {import('./markdown.js').References} [refs]
- * @returns {{ text: string, url: string, end: number } | null}
+ * @returns {{ text: string, url: string, title?: string, end: number } | null}
  */
 function parseLink(source, start, refs) {
   const close = matchingBracket(source, start);
@@ -200,10 +201,14 @@ function parseLink(source, start, refs) {
 
   // Inline: (url "title")
   if (source[close + 1] === '(') {
-    const target = /^\(\s*(?:<([^>]*)>|([^\s()]*(?:\([^\s()]*\)[^\s()]*)*))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/
+    const target = /^\(\s*(?:<([^>]*)>|([^\s()]*(?:\([^\s()]*\)[^\s()]*)*))(?:\s+(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\(((?:[^()\\]|\\.)*)\)))?\s*\)/
       .exec(source.slice(close + 1));
     if (target) {
-      return { text, url: target[1] ?? target[2] ?? '', end: close + 1 + target[0].length };
+      const title = target[3] ?? target[4] ?? target[5];
+      return {
+        text, url: target[1] ?? target[2] ?? '', title: title === undefined ? undefined : unescapeTitle(title),
+        end: close + 1 + target[0].length,
+      };
     }
   }
 
@@ -214,14 +219,29 @@ function parseLink(source, start, refs) {
     const labelClose = matchingBracket(source, close + 1);
     if (labelClose !== -1) {
       const label = source.slice(close + 2, labelClose) || text;
-      const url = refs.get(normalizeLabel(label));
-      if (url !== undefined) return { text, url, end: labelClose + 1 };
+      const ref = refs.get(normalizeLabel(label));
+      if (ref) return { text, url: ref.url, title: refTitle(ref), end: labelClose + 1 };
     }
   }
 
   // Shortcut [label]
-  const url = refs.get(normalizeLabel(text));
-  return url !== undefined ? { text, url, end: close + 1 } : null;
+  const ref = refs.get(normalizeLabel(text));
+  return ref ? { text, url: ref.url, title: refTitle(ref), end: close + 1 } : null;
+}
+
+/** @param {import('./markdown.js').Reference} ref */
+function refTitle(ref) {
+  return ref.title === undefined ? undefined : unescapeTitle(ref.title);
+}
+
+/**
+ * A link title is plain text: only backslash escapes and entities apply.
+ * @param {string} title
+ */
+function unescapeTitle(title) {
+  return title
+    .replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, '$1')
+    .replace(/&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});/g, e => decodeEntity(e) ?? e);
 }
 
 /**

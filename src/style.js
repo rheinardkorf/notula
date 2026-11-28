@@ -13,10 +13,12 @@ import { Style } from '@yowazi/rangi';
  *   {
  *     "style": "catppuccin-mocha.json",   // glamour style file (glow's format),
  *                                         // relative to the config folder or absolute
- *     "expand_links": false               // show URLs after link text, like glow
+ *     "expand_links": true                // show URLs after link text (default);
+ *                                         // false shows link text only
  *   }
  *
- * Command-line flags override the config: --style <path>, --expand-links.
+ * Command-line flags override the config: --style <path>, --expand-links,
+ * --no-expand-links.
  *
  * Styles use glamour's JSON format, so a glow theme works as is. Supported
  * element keys: document, heading, h1–h6, paragraph, text, block_quote, list,
@@ -117,11 +119,14 @@ export function loadConfig(args) {
   }
 
   let stylePath = config.style ? expandPath(config.style, configDir) : null;
-  let expandLinks = Boolean(config.expand_links);
+  let expandLinks = config.expand_links !== false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--expand-links' || args[i] === '--expand_links') {
       expandLinks = true;
+      args.splice(i--, 1);
+    } else if (args[i] === '--no-expand-links' || args[i] === '--no_expand_links') {
+      expandLinks = false;
       args.splice(i--, 1);
     } else if (args[i] === '--style' && args[i + 1]) {
       stylePath = expandPath(args[i + 1], process.cwd());

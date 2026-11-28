@@ -63,7 +63,14 @@ describe('layout with a glamour style', () => {
 
   it('shows link URLs only when asked', () => {
     expect(render('[a](https://x.dev)')).toEqual(['', 'a', '']);
-    expect(render('[a](https://x.dev)', { expandLinks: true })).toEqual(['', 'a https://x.dev', '']);
+    expect(render('[a](https://x.dev)', { expandLinks: true })).toEqual(['', 'a (https://x.dev)', '']);
+  });
+
+  it('shows a link title in place of its text', () => {
+    expect(render('[a](https://x.dev "Title")', { expandLinks: true })).toEqual(['', 'Title (https://x.dev)', '']);
+    expect(render('[a](https://x.dev "Title")')).toEqual(['', 'Title', '']);
+    expect(render('[a][r]\n\n[r]: https://x.dev "Ref"', { expandLinks: true })).toEqual(['', 'Ref (https://x.dev)', '']);
+    expect(render('<https://x.dev>', { expandLinks: true })).toEqual(['', 'https://x.dev', '']);
   });
 
   it('formats missing images with image_text', () => {
@@ -112,23 +119,26 @@ describe('style config', () => {
     configure(null);
     const config = loadConfig([]);
     expect(config.style).toBe(DEFAULT_STYLE);
-    expect(config.expandLinks).toBe(false);
+    expect(config.expandLinks).toBe(true);
     expect(config.warnings).toEqual([]);
   });
 
   it('reads the style relative to the config folder, and expand_links', () => {
-    configure({ style: 'mine.json', expand_links: true }, { h1: { prefix: '> ' } });
+    configure({ style: 'mine.json', expand_links: false }, { h1: { prefix: '> ' } });
     const config = loadConfig([]);
     expect(config.style).toEqual({ h1: { prefix: '> ' } });
-    expect(config.expandLinks).toBe(true);
+    expect(config.expandLinks).toBe(false);
   });
 
   it('lets flags override the config and removes them from the arguments', () => {
-    configure({ style: 'mine.json' });
+    configure({ style: 'mine.json', expand_links: false });
     const args = ['--expand-links', 'note.md', '--style', 'dark'];
     const config = loadConfig(args);
     expect(args).toEqual(['note.md']);
     expect(config.expandLinks).toBe(true);
+    const off = ['--no-expand-links', 'note.md'];
+    expect(loadConfig(off).expandLinks).toBe(false);
+    expect(off).toEqual(['note.md']);
     expect(config.style).toBe(DEFAULT_STYLE);
   });
 

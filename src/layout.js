@@ -58,11 +58,13 @@ export function createTheme(style, options = {}) {
     emphasis: styler(s('emph')),
     strike: styler(s('strikethrough')),
     code: code => codeStyle((s('code').prefix ?? '') + code + (s('code').suffix ?? '')),
-    link: (text, url, autolink) => {
+    // A link with a title shows the title in place of its text:
+    // [text](url "title") → "title (url)", or "title" with links collapsed.
+    link: (text, url, autolink, title) => {
       if (autolink) return hyperlink(url, linkStyle(text));
-      const shown = linkTextStyle(text);
+      const shown = title ? linkTextStyle(title) : linkTextStyle(text);
       return options.expandLinks
-        ? hyperlink(url, shown) + ' ' + hyperlink(url, linkStyle(url))
+        ? hyperlink(url, shown) + ' (' + hyperlink(url, linkStyle(url)) + ')'
         : hyperlink(url, shown);
     },
     image: (alt, src) => imageTextStyle(applyFormat(s('image_text').format, alt)) + ' ' + imageStyle(src),

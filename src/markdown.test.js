@@ -113,12 +113,12 @@ describe('parse - CommonMark blocks', () => {
   it('collects link reference definitions and removes them from the text', () => {
     const { blocks, refs } = parseDocument('text\n\n[Ref Label]: https://x.dev/a "Title"\n[b]: <https://x.dev/b>');
     expect(blocks).toEqual([{ type: 'paragraph', text: 'text' }]);
-    expect(refs.get('ref label')).toBe('https://x.dev/a');
-    expect(refs.get('b')).toBe('https://x.dev/b');
+    expect(refs.get('ref label')).toEqual({ url: 'https://x.dev/a', title: 'Title' });
+    expect(refs.get('b')).toEqual({ url: 'https://x.dev/b', title: undefined });
   });
 
   it('keeps the first definition of a label', () => {
-    expect(parseDocument('[a]: one\n[A]: two').refs.get('a')).toBe('one');
+    expect(parseDocument('[a]: one\n[A]: two').refs.get('a')?.url).toBe('one');
   });
 });
 
@@ -127,10 +127,10 @@ describe('renderInline', () => {
   /** @type {import('./inline.js').InlineStyles} */
   const styles = {
     strong: tag('b'), emphasis: tag('i'), strike: tag('s'), code: tag('code'),
-    link: (text, url, autolink) => `[${text}${autolink ? '' : ` -> ${url}`}]`,
+    link: (text, url, autolink, title) => `[${text}${autolink ? '' : ` -> ${url}`}${title ? ` "${title}"` : ''}]`,
     image: (alt, src) => `<img ${alt} ${src}>`,
   };
-  const refs = new Map([['ref', 'https://x.dev/ref'], ['collapsed', 'https://x.dev/c'], ['short cut', 'https://x.dev/s']]);
+  const refs = new Map([['ref', { url: 'https://x.dev/ref', title: 'R &amp; T' }], ['collapsed', { url: 'https://x.dev/c' }], ['short cut', { url: 'https://x.dev/s' }]]);
   const render = (/** @type {string} */ s) => renderInline(s, { styles, refs });
 
   it('renders emphasis, strong and strikethrough, nested', () => {
@@ -148,9 +148,16 @@ describe('renderInline', () => {
   });
 
   it('renders inline links, autolinks and bare URLs', () => {
-    expect(render('see [the *docs*](https://x.dev/a_(b) "T")')).toBe('see [the <i>docs</i> -> https://x.dev/a_(b)]');
+    expect(render('see [the *docs*](https://x.dev/a_(b) "T")')).toBe('see [the <i>docs</i> -> https://x.dev/a_(b) "T"]');
     expect(render('<https://x.dev>')).toBe('[https://x.dev]');
     expect(render('go to https://x.dev/p.')).toBe('go to [https://x.dev/p].');
+  });
+
+  it('passes link titles on, with escapes and entities decoded', () => {
+    expect(render(`[a](u 'it\\'s &amp; so')`)).toBe(`[a -> u "it's & so"]`);
+    expect(render('[a](u (paren))')).toBe('[a -> u "paren"]');
+    expect(render('[x][ref]')).toBe('[x -> https://x.dev/ref "R & T"]');
+    expect(render('[a](u)')).toBe('[a -> u]');
   });
 
   it('renders email autolinks as mailto links', () => {
@@ -161,7 +168,7 @@ describe('renderInline', () => {
 
   it('renders full, collapsed and shortcut reference links', () => {
     expect(render('[text][ref] [collapsed][] [Short  Cut] [missing]')).toBe(
-      '[text -> https://x.dev/ref] [collapsed -> https://x.dev/c] [Short  Cut -> https://x.dev/s] [missing]'
+      '[text -> https://x.dev/ref "R & T"] [collapsed -> https://x.dev/c] [Short  Cut -> https://x.dev/s] [missing]'
     );
   });
 

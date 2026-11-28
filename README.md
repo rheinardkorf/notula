@@ -108,12 +108,13 @@ Preview style, in `$XDG_CONFIG_HOME/notula/config.json`
 (`~/.config/notula/config.json`):
 
 ```json
-{ "style": "catppuccin-mocha.json", "expand_links": false }
+{ "style": "catppuccin-mocha.json" }
 ```
 
 `style` is a glamour JSON theme (the format glow uses, so glow themes work),
-relative to that folder or absolute. `expand_links` shows each URL after its
-link text.
+relative to that folder or absolute. Links show their URL after the link
+text, `text (url)`; a link with a title shows the title instead of its text,
+`title (url)`. `"expand_links": false` shows the text (or title) only.
 
 ## Your editor
 

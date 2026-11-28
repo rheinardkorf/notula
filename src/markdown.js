@@ -26,7 +26,8 @@
  *
  * @typedef {{ task: boolean | null, blocks: Block[] }} ListItem
  * @typedef {'left' | 'center' | 'right' | null} Align
- * @typedef {Map<string, string>} References - Normalised label → URL
+ * @typedef {{ url: string, title?: string }} Reference
+ * @typedef {Map<string, Reference>} References - Normalised label → URL and title
  */
 
 const FENCE = /^( {0,3})(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
@@ -37,7 +38,7 @@ const QUOTE = /^ {0,3}> ?/;
 const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])( {1,4}|[ \t]*$)/;
 const IMAGE_LINE = /^ {0,3}!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+["'(][^)]*["')])?\s*\)\s*$/;
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-const REFERENCE = /^ {0,3}\[((?:[^\]\\]|\\.)+)\]:[ \t]*(?:<([^>]*)>|(\S+))(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/;
+const REFERENCE = /^ {0,3}\[((?:[^\]\\]|\\.)+)\]:[ \t]*(?:<([^>]*)>|(\S+))(?:[ \t]+(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\(((?:[^()\\]|\\.)*)\)))?[ \t]*$/;
 const HTML_BLOCK = /^ {0,3}(?:<!--|<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^>]*)?\/?>\s*$|<\/?(?:address|article|aside|blockquote|body|center|details|dialog|div|dl|figure|footer|form|h[1-6]|header|hr|html|iframe|li|main|nav|ol|p|pre|section|summary|table|tbody|td|th|thead|tr|ul|script|style)(?:[\s/>]|$))/i;
 
 /**
@@ -216,7 +217,8 @@ function parseBlocks(lines, refs) {
     const reference = REFERENCE.exec(line);
     if (reference) {
       const label = normalizeLabel(reference[1]);
-      if (!refs.has(label)) refs.set(label, reference[2] ?? reference[3]);
+      const title = reference[4] ?? reference[5] ?? reference[6];
+      if (!refs.has(label)) refs.set(label, { url: reference[2] ?? reference[3], title });
       i++;
       continue;
     }

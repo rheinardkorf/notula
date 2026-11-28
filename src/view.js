@@ -2,7 +2,7 @@
 // @ts-check
 
 /**
- * notula-view [--expand-links] [--style <file>] <file>: a Markdown viewer for
+ * notula-view [--no-expand-links] [--style <file>] <file>: a Markdown viewer for
  * the preview pane.
  *
  * Renders the note with images (kitty Unicode placeholders, so it works inside
@@ -44,7 +44,7 @@ const MARGIN = theme.margin;
 
 const file = args[0] ? resolve(args[0]) : '';
 if (!file) {
-  console.error('usage: notula-view [--expand-links] [--style <file>] <file.md>');
+  console.error('usage: notula-view [--no-expand-links] [--style <file>] <file.md>');
   process.exit(2);
 }
 if (!fileExists(file)) {
