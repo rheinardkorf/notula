@@ -208,3 +208,7 @@ notula example
 
 The inbox points to `commonmark.md`, a note that uses every Markdown feature
 the preview renders.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
