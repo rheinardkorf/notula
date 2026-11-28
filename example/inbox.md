@@ -1,11 +1,6 @@
-# Heading 1
+# Inbox
 
-This is me testing notula.
+Notes land here until you search for something else (prefix g).
 
-## Heading 2
-
-Would I actually use this workflow? I am not sure. Why would I do this rather than just using Neovim?
-
-I am quite conflicted. This seems like a small problem I'm solving. So I guess its worth experimenting.
-
-![IMG_2367](files/IMG_2367.jpeg)
+To see everything the preview can render, open [commonmark.md](commonmark.md):
+search `commonmark`.
