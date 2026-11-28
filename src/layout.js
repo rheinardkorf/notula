@@ -293,3 +293,34 @@ function hyperlink(url, text) {
 function split(text) {
   return text.split('\n');
 }
+
+/**
+ * The rendered row to show at the top for a source line (0-based), so the
+ * preview can follow the editor: the first row of the top-level block that
+ * contains the line, plus the same fraction of the block's rows as the line
+ * is through the block's source lines.
+ * @param {Block[]} blocks
+ * @param {Line[]} lines - layout(blocks, ...)
+ * @param {number} line - 0-based source line
+ * @param {number} sourceLines - Number of lines in the source
+ * @returns {number}
+ */
+export function rowForSourceLine(blocks, lines, line, sourceLines) {
+  let index = -1;
+  for (let b = 0; b < blocks.length && (blocks[b].line ?? 0) <= line; b++) index = b;
+  if (index < 0) return 0;
+
+  // The block's rows, without the blank row that separates it from the previous one.
+  let first = lines.findIndex(row => row.anchor === index && row.text.trim() !== '');
+  if (first < 0) {
+    const after = lines.findIndex(row => row.anchor > index);
+    return after < 0 ? Math.max(0, lines.length - 1) : after;
+  }
+  let last = first;
+  while (last + 1 < lines.length && lines[last + 1].anchor === index) last++;
+
+  const start = blocks[index].line ?? 0;
+  const end = index + 1 < blocks.length ? (blocks[index + 1].line ?? sourceLines) : sourceLines;
+  const fraction = end > start ? (line - start) / (end - start) : 0;
+  return first + Math.floor(fraction * (last - first + 1));
+}

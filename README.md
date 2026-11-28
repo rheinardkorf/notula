@@ -92,6 +92,7 @@ at the bottom.
 | Space `f` PgDn / `b` PgUp | a page |
 | `g` Home / `G` End | top / bottom |
 | `r` | reload |
+| `:42` Enter | show source line 42 at the top (what scroll sync sends) |
 | mouse wheel | scroll (hold Shift to select text) |
 
 ## Configuration
@@ -139,8 +140,35 @@ if vim.env.NOTULA_DIR then
   vim.uv.new_timer():start(1000, 1000, vim.schedule_wrap(function()
     if vim.fn.mode() ~= "c" then vim.cmd("silent! checktime") end
   end))
+  -- Optional: keep the preview in step with the editor's scrolling.
+  local preview, last = "", nil
+  local sync = vim.uv.new_timer()
+  vim.api.nvim_create_autocmd({ "WinScrolled", "CursorMoved", "CursorMovedI", "BufWinEnter" }, {
+    callback = function()
+      sync:stop()
+      sync:start(30, 0, vim.schedule_wrap(function()
+        if preview == "" then
+          preview = vim.fn.system({ "tmux", "show-options", "-wqv", "-t", vim.env.TMUX_PANE or "",
+            "@notula_preview" }):gsub("%s+$", "")
+        end
+        local top = vim.fn.line("w0")
+        if preview == "" or top == last then return end
+        last = top
+        vim.system({ "tmux", "send-keys", "-t", preview, ":" .. top, "Enter" })
+      end))
+    end,
+  })
 end
 ```
+
+**Scroll sync (optional).** The last part keeps the preview in step with the
+editor: whenever the editor's view moves, it sends the top visible line to
+the preview pane as `:<line>` Enter, and the preview shows that line at its
+top. Near the end of a note the preview can be taller (images, wrapped
+lines), so it stops at its own end. Scrolling the preview yourself still
+works; the next editor scroll takes over again. Any editor that can run a
+command when it scrolls can do the same:
+`tmux send-keys -t "$(tmux show-options -wqv @notula_preview)" :42 Enter`.
 
 **Quitting the editor quits Notula:** the notes window closes. If Notula
 started its own session (run outside tmux), that ends it too.

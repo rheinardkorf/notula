@@ -13,7 +13,7 @@
  */
 
 /**
- * @typedef {{ type: 'heading', level: number, text: string }
+ * @typedef {({ type: 'heading', level: number, text: string }
  *   | { type: 'paragraph', text: string }
  *   | { type: 'code', lang: string, lines: string[] }
  *   | { type: 'html', lines: string[] }
@@ -22,7 +22,9 @@
  *   | { type: 'list', ordered: boolean, start: number, items: ListItem[] }
  *   | { type: 'rule' }
  *   | { type: 'image', alt: string, src: string }
- *   | { type: 'table', align: Align[], header: string[], rows: string[][] }} Block
+ *   | { type: 'table', align: Align[], header: string[], rows: string[][] }
+ * } & { line?: number }} Block - `line`: the 0-based line the block starts on,
+ *   in the document for top-level blocks (used to scroll to a source line)
  *
  * @typedef {{ task: boolean | null, blocks: Block[] }} ListItem
  * @typedef {'left' | 'center' | 'right' | null} Align
@@ -58,12 +60,12 @@ export function parseDocument(source) {
   if (lines[0] === '---') {
     const end = lines.indexOf('---', 1);
     if (end > 0) {
-      blocks.push({ type: 'frontmatter', lines: lines.slice(1, end) });
+      blocks.push({ type: 'frontmatter', lines: lines.slice(1, end), line: 0 });
       start = end + 1;
     }
   }
 
-  return { blocks: blocks.concat(parseBlocks(lines.slice(start), refs)), refs };
+  return { blocks: blocks.concat(parseBlocks(lines.slice(start), refs, start)), refs };
 }
 
 /**
@@ -99,15 +101,19 @@ function sanitize(text) {
 /**
  * @param {string[]} lines
  * @param {References} refs
+ * @param {number} [base] - Line number of lines[0], for each block's `line`
  * @returns {Block[]}
  */
-function parseBlocks(lines, refs) {
+function parseBlocks(lines, refs, base = 0) {
   /** @type {Block[]} */
   const blocks = [];
   let i = 0;
+  let begin = 0;
+  const add = (/** @type {Block} */ block) => { block.line = base + begin; blocks.push(block); };
 
   while (i < lines.length) {
     const line = lines[i];
+    begin = i;
 
     if (isBlank(line)) {
       i++;
@@ -122,7 +128,7 @@ function parseBlocks(lines, refs) {
         i++;
       }
       while (code.length > 0 && isBlank(code[code.length - 1])) code.pop();
-      blocks.push({ type: 'code', lang: '', lines: code });
+      add({ type: 'code', lang: '', lines: code });
       continue;
     }
 
@@ -138,21 +144,21 @@ function parseBlocks(lines, refs) {
         i++;
       }
       i++; // closing fence (or end of document)
-      blocks.push({ type: 'code', lang, lines: code });
+      add({ type: 'code', lang, lines: code });
       continue;
     }
 
     // ATX heading
     const heading = HEADING.exec(line);
     if (heading) {
-      blocks.push({ type: 'heading', level: heading[1].length, text: heading[2] ?? '' });
+      add({ type: 'heading', level: heading[1].length, text: heading[2] ?? '' });
       i++;
       continue;
     }
 
     // Thematic break (before lists: "* * *" is a break, not an item)
     if (RULE.test(line)) {
-      blocks.push({ type: 'rule' });
+      add({ type: 'rule' });
       i++;
       continue;
     }
@@ -164,7 +170,7 @@ function parseBlocks(lines, refs) {
         html.push(lines[i]);
         i++;
       }
-      blocks.push({ type: 'html', lines: html });
+      add({ type: 'html', lines: html });
       continue;
     }
 
@@ -175,14 +181,14 @@ function parseBlocks(lines, refs) {
         inner.push(lines[i].replace(QUOTE, ''));
         i++;
       }
-      blocks.push({ type: 'quote', blocks: parseBlocks(inner, refs) });
+      add({ type: 'quote', blocks: parseBlocks(inner, refs) });
       continue;
     }
 
     // List
     if (LIST_ITEM.test(line)) {
       const [list, next] = parseList(lines, i, refs);
-      blocks.push(list);
+      add(list);
       i = next;
       continue;
     }
@@ -190,7 +196,7 @@ function parseBlocks(lines, refs) {
     // Image on a line of its own
     const image = IMAGE_LINE.exec(line);
     if (image) {
-      blocks.push({ type: 'image', alt: image[1], src: image[2] ?? image[3] });
+      add({ type: 'image', alt: image[1], src: image[2] ?? image[3] });
       i++;
       continue;
     }
@@ -209,7 +215,7 @@ function parseBlocks(lines, refs) {
         rows.push(splitRow(lines[i]));
         i++;
       }
-      blocks.push({ type: 'table', align: /** @type {Align[]} */ (align), header, rows });
+      add({ type: 'table', align: /** @type {Align[]} */ (align), header, rows });
       continue;
     }
 
@@ -240,9 +246,9 @@ function parseBlocks(lines, refs) {
       i++;
     }
     if (setext) {
-      blocks.push({ type: 'heading', level: setext, text: text.map(l => l.trim()).join(' ') });
+      add({ type: 'heading', level: setext, text: text.map(l => l.trim()).join(' ') });
     } else {
-      blocks.push({ type: 'paragraph', text: joinParagraph(text) });
+      add({ type: 'paragraph', text: joinParagraph(text) });
     }
   }
 

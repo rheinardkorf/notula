@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripAnsi, stringWidth } from '@yowazi/singi';
 import { parseDocument } from './markdown.js';
-import { layout, createTheme } from './layout.js';
+import { layout, createTheme, rowForSourceLine } from './layout.js';
 import { loadConfig, parseColor, DEFAULT_STYLE } from './style.js';
 
 /** A glamour style like the Catppuccin one, trimmed to what the tests check. */
@@ -41,6 +41,33 @@ function render(markdown, options = {}) {
   });
   return lines.map(line => stripAnsi(line.text).replace(/\s+$/, ''));
 }
+
+describe('rowForSourceLine', () => {
+  // Rows: 0 blank, 1 "▓▓▓ Title", 2 blank, 3-5 the wrapped paragraph, 6 blank, 7 code, 8 blank
+  const source = '# Title\n\none two three four five six seven eight nine ten eleven\nmore words here\n\n```\nx\n```';
+  const { blocks, refs } = parseDocument(source);
+  const lines = layout(blocks, {
+    theme: createTheme(STYLE), refs, width: 20, maxImageRows: 10,
+    image: () => ({ state: 'missing', reason: 'not found' }),
+  });
+  const total = source.split('\n').length;
+  const at = (/** @type {number} */ line) => stripAnsi(lines[rowForSourceLine(blocks, lines, line, total)].text).trim();
+
+  it('puts a block\'s first row at the top for its first line', () => {
+    expect(at(0)).toBe('▓▓▓ Title');
+    expect(at(2)).toStartWith('one two');
+    expect(at(5)).toBe('x');
+  });
+
+  it('moves through a block in proportion, and blank lines belong to the block above', () => {
+    expect(rowForSourceLine(blocks, lines, 3, total)).toBeGreaterThan(rowForSourceLine(blocks, lines, 2, total));
+    expect(at(1)).toBe('▓▓▓ Title');
+  });
+
+  it('starts at the top for an empty document', () => {
+    expect(rowForSourceLine([], [], 10, 0)).toBe(0);
+  });
+});
 
 describe('layout with a glamour style', () => {
   it('adds the document blank lines and heading prefixes', () => {

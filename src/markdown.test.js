@@ -1,10 +1,32 @@
 // @ts-check
 
 import { describe, it, expect } from 'bun:test';
-import { parse, parseDocument } from './markdown.js';
+import { parse as parseBlocks, parseDocument } from './markdown.js';
 import { renderInline } from './inline.js';
 
+/**
+ * Blocks without their source `line`, so the structure tests stay readable
+ * (source lines have their own test).
+ * @param {any} value
+ * @returns {any}
+ */
+function withoutLines(value) {
+  if (Array.isArray(value)) return value.map(withoutLines);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).filter(([k]) => k !== 'line').map(([k, v]) => [k, withoutLines(v)]));
+  }
+  return value;
+}
+const parse = (/** @type {string} */ source) => withoutLines(parseBlocks(source));
+
 describe('parse - blocks', () => {
+  it('records the source line each top-level block starts on', () => {
+    const source = '---\na: 1\n---\n# Title\n\none\ntwo\n\n- a\n- b\n\n```\ncode\n```\n\n[r]: u\n| x |\n|---|\n| 1 |';
+    expect(parseBlocks(source).map(b => [b.type, b.line])).toEqual([
+      ['frontmatter', 0], ['heading', 3], ['paragraph', 5], ['list', 8], ['code', 11], ['table', 16],
+    ]);
+  });
+
   it('reads front matter only at the top', () => {
     expect(parse('---\na: 1\n---\n\ntext')).toEqual([
       { type: 'frontmatter', lines: ['a: 1'] },
@@ -112,7 +134,7 @@ describe('parse - CommonMark blocks', () => {
 
   it('collects link reference definitions and removes them from the text', () => {
     const { blocks, refs } = parseDocument('text\n\n[Ref Label]: https://x.dev/a "Title"\n[b]: <https://x.dev/b>');
-    expect(blocks).toEqual([{ type: 'paragraph', text: 'text' }]);
+    expect(withoutLines(blocks)).toEqual([{ type: 'paragraph', text: 'text' }]);
     expect(refs.get('ref label')).toEqual({ url: 'https://x.dev/a', title: 'Title' });
     expect(refs.get('b')).toEqual({ url: 'https://x.dev/b', title: undefined });
   });

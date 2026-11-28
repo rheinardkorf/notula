@@ -14,6 +14,8 @@
  *   Space, f, PgDn      page down         b, PgUp          page up
  *   g, Home / G, End    top / bottom      r                reload
  *   q, Ctrl-C           quit              mouse wheel      scroll
+ *   :<n> Enter          show source line n at the top (the editor sends this
+ *                       to keep the preview in step with its scrolling)
  *
  * Styling and options come from $XDG_CONFIG_HOME/notula/config.json (see style.js).
  */
@@ -27,7 +29,7 @@ import {
 } from '@yowazi/singi';
 import { Style } from '@yowazi/rangi';
 import { parseDocument } from './markdown.js';
-import { layout, createTheme } from './layout.js';
+import { layout, createTheme, rowForSourceLine } from './layout.js';
 import { ImageStore } from './images.js';
 import { loadConfig } from './style.js';
 
@@ -73,6 +75,9 @@ const images = new ImageStore({
 });
 
 const decoder = createKeyDecoder();
+/** Digits typed after ':', or null when no ':<n>' command is being typed. */
+/** @type {string | null} */
+let lineCommand = null;
 
 setRawMode({
   capabilities: { bracketedPaste: false, focusEvents: false, mouseReporting: true },
@@ -96,6 +101,16 @@ process.stdin.on('data', chunk => {
     }
     if (event.type !== 'key') continue;
     const key = event.ctrl && event.key.length === 1 ? `ctrl-${event.key}` : event.key;
+    if (lineCommand !== null) {
+      if (/^[0-9]$/.test(key)) { lineCommand += key; continue; }
+      if (key === 'enter' && lineCommand) scrollToSourceLine(Number(lineCommand));
+      const ended = key === 'enter' || key === 'escape';
+      lineCommand = null;
+      if (ended) continue;
+    } else if (key === ':') {
+      lineCommand = '';
+      continue;
+    }
     handleKey(key);
   }
 });
@@ -263,6 +278,14 @@ function handleKey(key) {
     case 'r': source = ''; images.resend(); load(); break;
     case 'q': case 'ctrl-c': quit(); break;
   }
+}
+
+/**
+ * Show source line `n` (1-based) at the top.
+ * @param {number} n
+ */
+function scrollToSourceLine(n) {
+  scrollTo(rowForSourceLine(blocks, lines, n - 1, source.split('\n').length));
 }
 
 /** @param {number} delta */
