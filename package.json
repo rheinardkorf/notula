@@ -1,5 +1,9 @@
 {
   "name": "notula",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@yowazi/rangi": "0.1.3",
+    "@yowazi/singi": "0.1.4"
+  }
 }

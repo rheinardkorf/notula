@@ -2,11 +2,6 @@
   "compilerOptions": {
     "module": "esnext",
     "moduleResolution": "bundler",
-    "checkJs": true,
-    "baseUrl": ".",
-    "paths": {
-      "@yowazi/singi": ["../yowazi/packages/singi/src/index.js"],
-      "@yowazi/rangi": ["../yowazi/packages/rangi/src/index.js"]
-    }
+    "checkJs": true
   }
 }

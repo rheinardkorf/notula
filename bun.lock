@@ -1,0 +1,18 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "notula",
+      "dependencies": {
+        "@yowazi/rangi": "0.1.3",
+        "@yowazi/singi": "0.1.4",
+      },
+    },
+  },
+  "packages": {
+    "@yowazi/rangi": ["@yowazi/rangi@0.1.3", "", { "dependencies": { "@yowazi/singi": "0.1.4" } }, "sha512-z4YCWi1dgbLNcEYMJpOP9ihaVjfirfKdXum5JykkF1/j9hmomBLl5NBpEh1r5fbUh7Yv+ip6jvKgRbgtrhHcRQ=="],
+
+    "@yowazi/singi": ["@yowazi/singi@0.1.4", "", {}, "sha512-AjPjjsbaJ8njOZnNElJZLFvgapj4L8wuq5NcTWupxuL1Z4TC5XxvWFr9n10IryXV8xbpW7HEInwHWhIhVA5xQQ=="],
+  }
+}

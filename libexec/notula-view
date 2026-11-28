@@ -4,4 +4,5 @@
 root=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
 bun=$(command -v bun || echo "$HOME/.bun/bin/bun")
 [[ -x $bun ]] || { echo "notula-view: bun not found" >&2; exit 127; }
+[[ -d $root/node_modules/@yowazi ]] || { echo "notula-view: run 'bun install' in $root first" >&2; exit 1; }
 exec "$bun" "$root/src/view.js" "$@"
