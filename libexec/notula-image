@@ -12,59 +12,10 @@ dir=$(opt @notula_dir)
 [[ -n $dir ]] || exit 0
 self=$(realpath "$0")
 
-# A few lines of photo info for the preview: Spotlight (macOS), else exiftool,
-# else just the file size.
-info() {
-  python3 - "$1" <<'PY'
-import json, os, re, shutil, subprocess, sys
-from datetime import datetime
-f = sys.argv[1]; m = {}
-if shutil.which("mdls"):
-    out = subprocess.run(["mdls", *sum([["-name", "kMDItem" + k] for k in
-        "ContentCreationDate AcquisitionMake AcquisitionModel PixelWidth PixelHeight "
-        "ExposureTimeSeconds FNumber ISOSpeed FocalLength Latitude Longitude".split()], []), f],
-        capture_output=True, text=True).stdout
-    for line in out.splitlines():
-        k, _, v = line.partition("=")
-        v = v.strip().strip('"')
-        if v and v != "(null)": m[k.strip()[7:]] = v
-    if "ContentCreationDate" in m:
-        m["Date"] = datetime.strptime(m["ContentCreationDate"], "%Y-%m-%d %H:%M:%S %z").astimezone()
-elif shutil.which("exiftool"):
-    r = json.loads(subprocess.run(["exiftool", "-json", "-n", "-DateTimeOriginal", "-Make", "-Model",
-        "-ImageWidth", "-ImageHeight", "-ExposureTime", "-FNumber", "-ISO", "-FocalLength",
-        "-GPSLatitude", "-GPSLongitude", f], capture_output=True, text=True).stdout or "[{}]")[0]
-    for a, b in [("Make", "AcquisitionMake"), ("Model", "AcquisitionModel"), ("ImageWidth", "PixelWidth"),
-                 ("ImageHeight", "PixelHeight"), ("ExposureTime", "ExposureTimeSeconds"), ("FNumber", "FNumber"),
-                 ("ISO", "ISOSpeed"), ("FocalLength", "FocalLength"), ("GPSLatitude", "Latitude"), ("GPSLongitude", "Longitude")]:
-        if r.get(a) not in (None, ""): m[b] = str(r[a])
-    try: m["Date"] = datetime.strptime(str(r["DateTimeOriginal"]), "%Y:%m:%d %H:%M:%S")
-    except (KeyError, ValueError): pass
-
-def size(n):
-    for u in ["B", "KB", "MB", "GB"]:
-        if n < 1024 or u == "GB": return f"{n:.0f} {u}" if u in ("B", "KB") else f"{n:.1f} {u}"
-        n /= 1024
-
-camera = m.get("AcquisitionModel", "")
-make = m.get("AcquisitionMake", "").split(" ")[0].title()
-if make and make.lower() not in camera.lower(): camera = f"{make} {camera}".strip()
-line1 = [m["Date"].strftime("%-d %b %Y, %H:%M") if "Date" in m else "", camera]
-dims = f'{m["PixelWidth"]}×{m["PixelHeight"]}' if "PixelWidth" in m and "PixelHeight" in m else ""
-exp = []
-if "ExposureTimeSeconds" in m:
-    t = float(m["ExposureTimeSeconds"]); exp.append(f"1/{round(1/t)} s" if 0 < t < 1 else f"{t:g} s")
-if "FNumber" in m: exp.append(f'f/{float(m["FNumber"]):.1f}')
-if "ISOSpeed" in m: exp.append(f'ISO {m["ISOSpeed"]}')
-if "FocalLength" in m: exp.append(f'{float(m["FocalLength"]):.1f} mm')
-line2 = [dims, size(os.path.getsize(f)), " ".join(exp)]
-lines = [" · ".join(x for x in line1 if x), " · ".join(x for x in line2 if x)]
-if "Latitude" in m and "Longitude" in m:
-    lines.append(f'{float(m["Latitude"]):.5f}, {float(m["Longitude"]):.5f}')
-for l in lines:
-    if l: print(f"\033[2m{l}\033[0m")
-PY
-}
+# Photo info, the dated list and relative paths come from src/image-tools.js.
+root=$(cd "$(dirname "$self")/.." && pwd)
+bun=$(command -v bun || echo "$HOME/.bun/bin/bun")
+tools() { "$bun" "$root/src/image-tools.js" "$@"; }
 
 if [[ ${2:-} == --preview ]]; then   # called by fzf for the preview window
   # Image first, info after: fzf shows output as it arrives and cancels this
@@ -76,7 +27,7 @@ if [[ ${2:-} == --preview ]]; then   # called by fzf for the preview window
     --place="${FZF_PREVIEW_COLUMNS}x$(( FZF_PREVIEW_LINES - 4 ))@0x0" "$file" 2>/dev/null \
     | sed '$d' | sed $'$s/$/\e[m/'
   echo
-  info "$file"
+  tools info "$file"
   exit 0
 fi
 
@@ -85,42 +36,12 @@ srcs=${srcs:-"$HOME/Downloads $HOME/Desktop $HOME/Pictures"}
 read -r -a srcs <<<"${srcs//\~/$HOME}"
 
 # Lines are "<date taken>\t<path>": images already in the notes folder first
-# (shown as ./files/...), then the rest (~/...), each group newest first. The date comes from Spotlight
-# (macOS, already indexed: EXIF capture date, or creation date for screenshots).
-# Without Spotlight, or for files it has no date for, the date is blank and
-# files sort by modification time.
-dated() {
-  python3 -c '
-import os, shutil, subprocess, sys
-from datetime import datetime
-paths = list(dict.fromkeys(p for p in sys.stdin.read().split("\0") if p))
-dates = [None] * len(paths)
-if shutil.which("mdls"):
-    for i in range(0, len(paths), 500):
-        chunk = paths[i:i + 500]
-        out = subprocess.run(["mdls", "-name", "kMDItemContentCreationDate", "-raw", *chunk],
-                             capture_output=True, text=True).stdout.split("\0")
-        for j, v in enumerate(out[:len(chunk)]):
-            try: dates[i + j] = datetime.strptime(v, "%Y-%m-%d %H:%M:%S %z").astimezone()
-            except ValueError: pass
-notes = sys.argv[1].rstrip("/") + "/"
-def key(i):
-    d = dates[i]
-    return (paths[i].startswith(notes), d.timestamp() if d else os.stat(paths[i]).st_mtime)
-home = os.path.expanduser("~") + "/"
-for i in sorted(range(len(paths)), key=key, reverse=True):
-    p = paths[i]
-    if p.startswith(notes): p = "./" + p[len(notes):]
-    elif p.startswith(home): p = "~/" + p[len(home):]
-    print((dates[i].strftime("%Y-%m-%d") if dates[i] else "") + "\t" + p)
-' "$1"
-}
-
+# (./files/...), then the rest (~/...), each group newest first.
 pick=$(
   fd --type f --follow --exclude '*.photoslibrary' --print0 \
      -e jpg -e jpeg -e png -e gif -e webp -e heic \
      . "$dir" "${srcs[@]}" 2>/dev/null \
-  | dated "$dir" \
+  | tools list "$dir" \
   | fzf --prompt 'image> ' --layout reverse --delimiter '\t' \
         --header 'enter: insert into note · type a date (2009-09) or a name' \
         --preview "$self '$win' --preview \"\$(sed 's|^\./|$dir/|; s|^~/|$HOME/|' <<<{2})\"" \
@@ -145,7 +66,7 @@ esac
 
 # Link relative to the current note's folder.
 note=$(opt @notula_file)
-rel=$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], os.path.dirname(sys.argv[2])))' "$dest" "$note")
+rel=$(tools relpath "$dest" "$note")
 [[ $rel == *' '* ]] && rel="<$rel>"
 alt=$(basename "${dest%.*}")
 
