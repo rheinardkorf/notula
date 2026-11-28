@@ -25,7 +25,7 @@ files in a folder; the editor is whatever is in `$EDITOR`.
 ## Install
 
 ```sh
-git clone <this repo> ~/Development/notula
+git clone https://github.com/rheinardkorf/notula.git ~/Development/notula
 cd ~/Development/notula
 bun install                          # the preview's Yowazi dependencies
 ln -s "$PWD/bin/notula" ~/.local/bin/notula   # or anywhere on your PATH
