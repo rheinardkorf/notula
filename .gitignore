@@ -4,3 +4,6 @@ node_modules/
 # Example notes: your own photos stay local; only the generated test image is tracked
 example/files/*
 !example/files/test-image.png
+
+# Design notes stay local
+DESIGN.md
