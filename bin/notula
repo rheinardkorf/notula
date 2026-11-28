@@ -26,8 +26,6 @@ setup=(
   \; set-option -w @notula_dir "$dir"
   \; set-option -w @notula_file "$file"
   \; set-option -w @notula_line "$line"
-  \; set-hook -w window-layout-changed "send-keys -t '#{@notula_preview}' r"
-  \; set-hook -w window-resized "send-keys -t '#{@notula_preview}' r"
   \; split-window -h -d -c "$dir" "$libexec/notula-preview"
 )
 

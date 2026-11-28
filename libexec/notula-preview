@@ -3,9 +3,6 @@
 # scroll position, follows appends at the end and re-wraps on resize by itself;
 # this loop restarts it when the note changes and waits for files that don't
 # exist yet.
-# Without bun it falls back to glow -t, with glow's workarounds: send `r` once
-# started (glow's first render doesn't wrap) and keep the view at the end when
-# the file grows while you're at the end.
 pane=$TMUX_PANE
 root=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
 opt() { tmux show-options -wqv -t "$pane" "$1"; }
@@ -15,30 +12,10 @@ tmux set-option -w -t "$pane" @notula_preview "$pane"
 # placeholders show nothing. Sending an image draws nothing by itself.
 tmux set-option -p -t "$pane" allow-passthrough all
 
-if command -v bun >/dev/null || [[ -x $HOME/.bun/bin/bun ]]; then
-  viewer=bun   # notula-view execs bun, so that's the process name to stop
-else
-  viewer=glow
-fi
-
-mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null; }
-
 watch() { # runs alongside the viewer; stops it when the note changes
-  local file=$1 last atend=0 m
-  if [[ $viewer == glow ]]; then sleep 0.5; tmux send-keys -t "$pane" r; fi
-  last=$(mtime "$file")
+  local file=$1
   while sleep 0.3; do
-    [[ $(opt @notula_file) == "$file" ]] || { pkill -P $$ -x "$viewer"; return; }
-    [[ $viewer == glow ]] || continue
-    m=$(mtime "$file")
-    if [[ $m != "$last" ]]; then
-      last=$m
-      (( atend )) && { sleep 0.4; tmux send-keys -t "$pane" G; }
-    elif tmux capture-pane -p -t "$pane" | tail -1 | grep -q '100%'; then
-      atend=1
-    else
-      atend=0
-    fi
+    [[ $(opt @notula_file) == "$file" ]] || { pkill -P $$ -x bun; return; }
   done
 }
 
@@ -50,10 +27,13 @@ while :; do
     continue
   fi
   watch "$file" & wpid=$!
-  if [[ $viewer == bun ]]; then
-    "$root/libexec/notula-view" "$file"
-  else
-    glow -t "$file"
-  fi
+  "$root/libexec/notula-view" "$file"
+  status=$?
   kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+  # The viewer can't start (no bun, no node_modules): show why instead of
+  # restarting it in a loop; try again when the note changes.
+  if (( status != 0 )) && [[ $(opt @notula_file) == "$file" ]]; then
+    printf '\n  (preview stopped: exit %s; it restarts when you open another note)\n' "$status"
+    while [[ $(opt @notula_file) == "$file" ]]; do sleep 0.5; done
+  fi
 done
